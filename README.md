@@ -52,9 +52,10 @@ node main.ts
 
 The build reads `input/snapshot.json`, writes `board.json`, `data.js` and `dossier.json` to `/output`
 (set `MAKEFUN_OUTPUT_DIR=out` to keep them in the repository instead), and copies `dashboard/` and
-`screenshots/` alongside them. Point it elsewhere with `--input` / `--output`, or with
-`MAKEFUN_INPUT` / `MAKEFUN_OUTPUT`. `node main.ts --input input/snapshot.json --output out` is the
-reproduction command used for the entry in this repository.
+`screenshots/` alongside them. Point the build elsewhere with `--input <snapshot.json>` and
+`--output <dir>`, or set `MAKEFUN_OUTPUT_DIR` in place of `/output`.
+`node main.ts --input input/snapshot.json --output out` is the reproduction command used for the
+entry in this repository.
 
 | file | what it is |
 | --- | --- |
