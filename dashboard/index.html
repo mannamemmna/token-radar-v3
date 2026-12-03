@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — implied value for 200 pre-token protocols</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">◎</span>
+    <div class="brandtext">
+      <h1>Token Launch Radar</h1>
+      <p class="sub"><span id="asOf">2026-11-14</span> · <span id="src">DefiLlama protocols snapshot</span></p>
+    </div>
+  </div>
+  <dl class="stats">
+    <div><dt>Protocols scanned</dt><dd id="statProtocols">758</dd></div>
+    <div><dt>Watchlist covered</dt><dd id="statWatch">40/40</dd></div>
+    <div><dt>Rows ranked</dt><dd id="statRows">200</dd></div>
+    <div><dt>Total modelled value</dt><dd id="statTotal">—</dd></div>
+  </dl>
+</header>
+
+<p class="lede">Every protocol on this board records no token. The implied value is what a launch would be worth if its record stayed as it is, priced off the multiples its tokenized peers already trade at — <b>never a prediction that a token is issued</b>.</p>
+
+<section class="controls" aria-label="Filters">
+  <label class="field search"><span class="hint">/</span><input id="q" type="search" placeholder="Search protocol, category or chain" autocomplete="off" spellcheck="false" aria-label="Search"></label>
+  <label class="field"><span>Category</span><select id="cat" aria-label="Category"></select></label>
+  <label class="field"><span>Chain</span><select id="chain" aria-label="Chain"></select></label>
+  <label class="field"><span>Sort</span><select id="sort" aria-label="Sort">
+    <option value="value">Implied value</option>
+    <option value="tvl">TVL</option>
+    <option value="change">7d change</option>
+    <option value="multiple">IV / TVL multiple</option>
+  </select></label>
+  <label class="field slider"><span>Min TVL <b id="minTvlOut">$0</b></span><input id="minTvl" type="range" min="0" max="9" step="1" value="0" aria-label="Minimum TVL"></label>
+  <label class="toggle"><input id="onlyWl" type="checkbox"><span>Watchlist only</span><b id="wlCount">40</b></label>
+  <button id="methodBtn" class="ghost" type="button">Method</button>
+</section>
+
+<p class="tally" id="tally">Loading the board…</p>
+
+<main id="board" tabindex="-1">
+  <table class="board">
+    <thead>
+      <tr>
+        <th class="r">#</th>
+        <th>Protocol</th>
+        <th>Category</th>
+        <th>Chains</th>
+        <th class="n">TVL</th>
+        <th class="n">Implied value</th>
+        <th class="n">IV / TVL</th>
+        <th class="n">7d</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <p class="empty" id="empty" hidden>No protocol matches these filters.</p>
+</main>
+
+<aside id="drawer" hidden aria-label="Protocol detail"></aside>
+<div id="scrim" hidden></div>
+
+<dialog id="method" aria-label="Method">
+  <div class="methodhead">
+    <h2>How this board is built</h2>
+    <button id="methodClose" class="ghost" type="button">Close</button>
+  </div>
+  <div class="methodbody" id="methodBody"></div>
+</dialog>
+
+<footer>
+  <p>Board, detail view and farm plans are generated from the sealed snapshot by <code>lib/model.ts</code>; the page reads one local data file and fetches nothing.</p>
+  <p class="fine">A token may never be issued. The multiple is this entry's claim, not make.fun's. Farm plans are research, not financial advice.</p>
+</footer>
+
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
