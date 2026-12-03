@@ -3,57 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Token Launch Radar — implied value for 200 pre-token protocols</title>
+<title>Token Launch Radar: pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <span class="mark" aria-hidden="true">◎</span>
-    <div class="brandtext">
-      <h1>Token Launch Radar</h1>
-      <p class="sub"><span id="asOf">2026-11-14</span> · <span id="src">DefiLlama protocols snapshot</span></p>
-    </div>
+    <h1>TOKEN LAUNCH RADAR</h1>
+    <p class="sub">
+      Snapshot <b id="asof">—</b>
+      <span class="dot">·</span> <span id="source" class="src">—</span>
+      <span class="dot">·</span> implied value is what a token would be worth if the protocol's record stayed as it is
+    </p>
   </div>
-  <dl class="stats">
-    <div><dt>Protocols scanned</dt><dd id="statProtocols">758</dd></div>
-    <div><dt>Watchlist covered</dt><dd id="statWatch">40/40</dd></div>
-    <div><dt>Rows ranked</dt><dd id="statRows">200</dd></div>
-    <div><dt>Total modelled value</dt><dd id="statTotal">—</dd></div>
-  </dl>
+  <div class="stats" id="stats">
+    <div class="stat"><span class="k">protocols scanned</span><b id="s-proto">—</b></div>
+    <div class="stat"><span class="k">watchlist covered</span><b id="s-watch">—</b></div>
+    <div class="stat"><span class="k">rows ranked</span><b id="s-rows">—</b></div>
+    <div class="stat"><span class="k">modelled value</span><b id="s-total">—</b></div>
+  </div>
 </header>
 
-<p class="lede">Every protocol on this board records no token. The implied value is what a launch would be worth if its record stayed as it is, priced off the multiples its tokenized peers already trade at — <b>never a prediction that a token is issued</b>.</p>
+<div class="bar">
+  <label class="search">
+    <span class="mag" aria-hidden="true">›</span>
+    <input id="q" type="search" placeholder="Search protocol, category or chain   /" autocomplete="off" aria-label="Search the board">
+  </label>
+  <select id="cat" aria-label="Filter by category"><option value="">All categories</option></select>
+  <select id="chain" aria-label="Filter by chain"><option value="">All chains</option></select>
+  <select id="sort" aria-label="Sort the board">
+    <option value="value">Sort: implied value</option>
+    <option value="tvl">Sort: TVL</option>
+    <option value="change">Sort: 7d change</option>
+    <option value="multiple">Sort: IV / TVL multiple</option>
+  </select>
+  <label class="range" title="Hide rows below this TVL">
+    <span>min TVL</span>
+    <input id="mintvl" type="range" min="0" max="1000" step="25" value="0" aria-label="Minimum TVL">
+    <b id="minlabel">any</b>
+  </label>
+  <label class="toggle"><input id="wonly" type="checkbox"> watchlist only <span id="wcount" class="pill">40</span></label>
+  <span class="count" id="count">—</span>
+</div>
 
-<section class="controls" aria-label="Filters">
-  <label class="field search"><span class="hint">/</span><input id="q" type="search" placeholder="Search protocol, category or chain" autocomplete="off" spellcheck="false" aria-label="Search"></label>
-  <label class="field"><span>Category</span><select id="cat" aria-label="Category"></select></label>
-  <label class="field"><span>Chain</span><select id="chain" aria-label="Chain"></select></label>
-  <label class="field"><span>Sort</span><select id="sort" aria-label="Sort">
-    <option value="value">Implied value</option>
-    <option value="tvl">TVL</option>
-    <option value="change">7d change</option>
-    <option value="multiple">IV / TVL multiple</option>
-  </select></label>
-  <label class="field slider"><span>Min TVL <b id="minTvlOut">$0</b></span><input id="minTvl" type="range" min="0" max="9" step="1" value="0" aria-label="Minimum TVL"></label>
-  <label class="toggle"><input id="onlyWl" type="checkbox"><span>Watchlist only</span><b id="wlCount">40</b></label>
-  <button id="methodBtn" class="ghost" type="button">Method</button>
-</section>
+<p class="formula" id="formula">Loading the snapshot…</p>
 
-<p class="tally" id="tally">Loading the board…</p>
-
-<main id="board" tabindex="-1">
-  <table class="board">
+<main>
+  <table class="board" id="board">
     <thead>
       <tr>
-        <th class="r">#</th>
+        <th class="num">#</th>
         <th>Protocol</th>
         <th>Category</th>
         <th>Chains</th>
-        <th class="n">TVL</th>
-        <th class="n">Implied value</th>
-        <th class="n">IV / TVL</th>
-        <th class="n">7d</th>
+        <th class="num">TVL</th>
+        <th class="num">Implied value</th>
+        <th class="num">IV / TVL</th>
+        <th class="num">7d</th>
       </tr>
     </thead>
     <tbody id="rows"></tbody>
@@ -61,21 +67,47 @@
   <p class="empty" id="empty" hidden>No protocol matches these filters.</p>
 </main>
 
-<aside id="drawer" hidden aria-label="Protocol detail"></aside>
-<div id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-label="Protocol detail">
+  <button class="close" id="close" aria-label="Close the detail panel">Esc</button>
+  <div id="detail"></div>
+</aside>
 
-<dialog id="method" aria-label="Method">
-  <div class="methodhead">
-    <h2>How this board is built</h2>
-    <button id="methodClose" class="ghost" type="button">Close</button>
+<section class="method" id="method">
+  <h2>How the numbers are made</h2>
+  <div class="cols">
+    <div>
+      <h3>1 · A peer multiple from the snapshot itself</h3>
+      <p>
+        Every protocol whose token already trades gives one ratio: market cap over TVL. The median of
+        those ratios in a category is the multiple this board uses for every pre-token protocol in it,
+        and a category needs at least <b id="m-min">5</b> tokenized protocols to have one. Below that,
+        the global median over all <b id="m-global-n">—</b> tokenized protocols stands in.
+      </p>
+      <table class="mini" id="medians"><thead><tr><th>Category</th><th class="num">Peers</th><th class="num">Median mcap / TVL</th></tr></thead><tbody></tbody></table>
+    </div>
+    <div>
+      <h3>2 · Base, then three factors</h3>
+      <p><code>implied = TVL × peer multiple × chains × trend × age</code></p>
+      <ul class="factors">
+        <li><b>chains</b> 1 → 1.00 · 2–3 → 1.05 · 4+ → 1.10: reach across chains.</li>
+        <li><b>trend</b> 1 + clamp(7d change, −15, +15) / 100 × 0.6: the recent deposits, damped.</li>
+        <li><b>age</b> under 180 days → 1.10 · over 1,500 → 0.95 · unknown → 1.00: how much of the airdrop window is left.</li>
+      </ul>
+      <h3>3 · The roster</h3>
+      <p>
+        Rows are the house watchlist (<b id="m-watch">40</b> protocols that record no token) plus the
+        pre-token protocols below the floor with the most modelled value, to <b id="m-rows">—</b> rows.
+        <b id="m-left">—</b> protocols record no token but are a wrapped, staked or bridged product of one
+        that trades, or an exchange's own book, and are left off: ranking them would price a token that
+        already exists. Each row carries a farm plan built from its own chains, category, TVL and age.
+      </p>
+      <p class="caveat">
+        This is not a prediction. A protocol may never issue a token, and the multiple is this entry's
+        claim, not make.fun's. Source: <span id="m-source">—</span>.
+      </p>
+    </div>
   </div>
-  <div class="methodbody" id="methodBody"></div>
-</dialog>
-
-<footer>
-  <p>Board, detail view and farm plans are generated from the sealed snapshot by <code>lib/model.ts</code>; the page reads one local data file and fetches nothing.</p>
-  <p class="fine">A token may never be issued. The multiple is this entry's claim, not make.fun's. Farm plans are research, not financial advice.</p>
-</footer>
+</section>
 
 <script src="../data.js"></script>
 <script src="app.js"></script>

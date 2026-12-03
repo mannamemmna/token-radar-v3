@@ -1,443 +1,272 @@
-// Token Launch Radar — the page's whole behaviour.
-//
-// The page reads window.RADAR (data.js written beside dashboard/ by main.ts) and renders: a sticky board
-// of 200 pre-token protocols ranked by modelled implied value, a filter bar, a keyboard-driven table, a
-// detail drawer with the factor arithmetic, the peer table and the farm plan, and a Method dialog with
-// the medians actually used. It fetches nothing: every byte it shows is already in data.js.
+// Token Launch Radar: reads window.RADAR (written by main.ts as data.js) and renders the board,
+// the filter bar, the detail drawer and the method panel. No network, no framework, no fetch.
+'use strict';
+
 (function () {
-  'use strict';
+  const DATA = window.RADAR;
+  const rows = DATA.rows || [];
+  const peers = DATA.peers || [];
+  const medians = DATA.medians || { global: 0, global_samples: 0, categories: [] };
 
-  var D = window.RADAR;
-  if (!D) {
-    document.getElementById('tally').textContent = 'data.js did not load: run main.ts to write it.';
-    return;
-  }
-
-  var TVL_STEPS = [0, 5e6, 1e7, 2.5e7, 5e7, 1e8, 2.5e8, 5e8, 1e9, 2.5e9];
-  var NOTE = 'A token may never be issued. The multiple is this entry\u2019s claim, not make.fun\u2019s; nothing here is a prediction, and nothing here is advice.';
-
-  var state = { q: '', cat: 'all', chain: 'all', sort: 'value', minTvl: 0, wlOnly: false, sel: null };
-  var view = [];
+  const $ = (id) => document.getElementById(id);
+  const state = { q: '', cat: '', chain: '', sort: 'value', minTvl: 0, wonly: false, sel: null };
+  let view = rows.slice();
 
   // ---------- formatting ----------
-
-  function usd(n) {
-    if (n === null || n === undefined || !isFinite(n)) return '\u2014';
-    var a = Math.abs(n);
-    if (a >= 1e12) return '$' + trim(n / 1e12, 2) + 'T';
-    if (a >= 1e9) return '$' + trim(n / 1e9, 2) + 'B';
-    if (a >= 1e6) return '$' + trim(n / 1e6, 1) + 'M';
-    if (a >= 1e3) return '$' + trim(n / 1e3, 0) + 'K';
+  const nf = new Intl.NumberFormat('en-US');
+  function money(n) {
+    if (!isFinite(n)) return '—';
+    if (n >= 1e12) return '$' + (n / 1e12).toFixed(2) + 'T';
+    if (n >= 1e9) return '$' + (n / 1e9).toFixed(2) + 'B';
+    if (n >= 1e6) return '$' + (n / 1e6).toFixed(n >= 1e8 ? 0 : 1) + 'M';
+    if (n >= 1e3) return '$' + (n / 1e3).toFixed(0) + 'K';
     return '$' + Math.round(n);
   }
-
-  function trim(n, places) {
-    var s = n.toFixed(places);
-    return places > 0 ? s.replace(/\.?0+$/, '') : s;
-  }
-
   function mult(n) {
-    if (!isFinite(n) || n <= 0) return '\u2014';
-    return trim(n, n >= 10 ? 1 : 2) + '\u00d7';
+    if (!isFinite(n)) return '—';
+    return (n >= 10 ? n.toFixed(1) : n.toFixed(2)) + '×';
   }
-
   function pct(n) {
-    if (n === null || n === undefined || !isFinite(n)) return '\u2014';
-    return (n > 0 ? '+' : '') + trim(n, 1) + '%';
+    if (n === null || n === undefined || !isFinite(n)) return '—';
+    return (n >= 0 ? '+' : '') + n.toFixed(1) + '%';
   }
-
-  function ageOf(listedAt) {
-    if (!listedAt) return null;
-    var a = Date.parse(D.as_of + 'T00:00:00Z');
-    var b = Date.parse(listedAt + 'T00:00:00Z');
-    if (!isFinite(a) || !isFinite(b)) return null;
-    return Math.max(0, Math.floor((a - b) / 86400000));
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   }
-
-  function ageText(listedAt) {
-    var d = ageOf(listedAt);
-    if (d === null) return 'unlisted';
-    if (d >= 730) return trim(d / 365, 1) + ' years';
-    if (d >= 365) return '1 year+';
-    return d + ' days';
-  }
-
-  // ---------- small DOM helpers ----------
-
-  function h(tag, cls, text) {
-    var node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    return node;
-  }
-
-  function add(parent, child) {
-    if (child) parent.appendChild(child);
-    return child;
+  function ivRatio(row) {
+    return row.tvl_usd > 0 ? row.implied_value_usd / row.tvl_usd : 0;
   }
 
   // ---------- header ----------
+  $('asof').textContent = DATA.as_of;
+  $('source').textContent = String(DATA.source || '').replace(/\s+/g, ' ');
+  $('s-proto').textContent = nf.format(DATA.protocol_count);
+  const watched = rows.filter((r) => r.watchlist).length;
+  $('s-watch').textContent = watched + ' / ' + DATA.watchlist_size;
+  $('s-rows').textContent = nf.format(DATA.board_size);
+  $('s-total').textContent = money(DATA.total_value_usd);
+  $('wcount').textContent = String(watched);
 
-  document.getElementById('asOf').textContent = 'Snapshot ' + D.as_of;
-  document.getElementById('src').textContent = D.source.replace(/\s+/g, ' ').replace(/, fetched .*/, '');
-  document.getElementById('statProtocols').textContent = String(D.protocols);
-  document.getElementById('statWatch').textContent = D.watchlist_size + '/' + D.watchlist_size;
-  document.getElementById('statRows').textContent = String(D.board_size);
-  document.getElementById('statTotal').textContent = usd(D.total_implied_usd);
+  $('formula').innerHTML =
+    'Model: implied value <span class="hl">=</span> TVL <span class="hl">×</span> the peer median mcap/TVL of its category ' +
+    '(<b>' + mult(medians.global) + '</b> global fallback over ' + medians.global_samples + ' tokenized protocols) ' +
+    '<span class="hl">×</span> chains <span class="hl">×</span> 7d trend <span class="hl">×</span> age &nbsp;·&nbsp; ' +
+    '<b>' + nf.format(DATA.board_size) + '</b> rows: ' + nf.format(watched) + ' on the watchlist + ' +
+    nf.format(DATA.early_size) + ' early ones below the floor';
 
-  // ---------- filters ----------
+  // ---------- filter options ----------
+  const catCount = new Map();
+  const chainCount = new Map();
+  for (const r of rows) {
+    catCount.set(r.category, (catCount.get(r.category) || 0) + 1);
+    for (const c of r.chains || []) chainCount.set(c, (chainCount.get(c) || 0) + 1);
+  }
+  const catOrder = [...catCount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  for (const [name, n] of catOrder) {
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name + ' (' + n + ')';
+    $('cat').appendChild(o);
+  }
+  const chainOrder = [...chainCount.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  for (const [name, n] of chainOrder) {
+    if (n < 2) continue;
+    const o = document.createElement('option');
+    o.value = name;
+    o.textContent = name + ' (' + n + ')';
+    $('chain').appendChild(o);
+  }
 
-  var q = document.getElementById('q');
-  var cat = document.getElementById('cat');
-  var chain = document.getElementById('chain');
-  var sort = document.getElementById('sort');
-  var minTvl = document.getElementById('minTvl');
-  var minTvlOut = document.getElementById('minTvlOut');
-  var onlyWl = document.getElementById('onlyWl');
-  var wlCount = document.getElementById('wlCount');
-  var tally = document.getElementById('tally');
-  var tbody = document.getElementById('rows');
+  // ---------- filter + sort ----------
+  const COMPARE = {
+    value: (a, b) => b.implied_value_usd - a.implied_value_usd || a.rank - b.rank,
+    tvl: (a, b) => b.tvl_usd - a.tvl_usd || a.rank - b.rank,
+    change: (a, b) => (b.change_7d === null ? -Infinity : b.change_7d) - (a.change_7d === null ? -Infinity : a.change_7d) || a.rank - b.rank,
+    multiple: (a, b) => ivRatio(b) - ivRatio(a) || a.rank - b.rank,
+  };
 
-  var wlTotal = D.rows.filter(function (r) { return r.watchlist; }).length;
-  wlCount.textContent = String(wlTotal);
-
-  fillSelect(cat, 'All categories', unique(D.rows.map(function (r) { return r.category || 'Uncategorised'; })));
-  fillSelect(chain, 'Every chain', unique([].concat.apply([], D.rows.map(function (r) { return r.chains || []; }))));
-
-  function unique(list) {
-    var seen = {};
-    return list.filter(function (v) {
-      if (!v || seen[v]) return false;
-      seen[v] = 1;
+  function apply() {
+    const q = state.q.trim().toLowerCase();
+    const min = state.minTvl * 1e6;
+    view = rows.filter((r) => {
+      if (state.cat && r.category !== state.cat) return false;
+      if (state.chain && (r.chains || []).indexOf(state.chain) < 0) return false;
+      if (state.wonly && !r.watchlist) return false;
+      if (r.tvl_usd < min) return false;
+      if (q) {
+        const hay = (r.name + ' ' + r.slug + ' ' + r.category + ' ' + (r.chains || []).join(' ')).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
       return true;
-    }).sort(function (a, b) { return a < b ? -1 : 1; });
-  }
-
-  function fillSelect(select, allLabel, values) {
-    var all = h('option', null, allLabel);
-    all.value = 'all';
-    select.appendChild(all);
-    values.forEach(function (v) {
-      var o = h('option', null, v);
-      o.value = v;
-      select.appendChild(o);
     });
+    view.sort(COMPARE[state.sort] || COMPARE.value);
+    if (state.sel && !view.some((r) => r.slug === state.sel)) state.sel = null;
+    render();
   }
 
-  q.addEventListener('input', function () { state.q = q.value; draw(); });
-  cat.addEventListener('change', function () { state.cat = cat.value; draw(); });
-  chain.addEventListener('change', function () { state.chain = chain.value; draw(); });
-  sort.addEventListener('change', function () { state.sort = sort.value; draw(); });
-  minTvl.addEventListener('input', function () {
-    state.minTvl = TVL_STEPS[Number(minTvl.value)] || 0;
-    minTvlOut.textContent = state.minTvl === 0 ? '$0' : usd(state.minTvl);
-    draw();
+  // ---------- table ----------
+  function chainPills(chains) {
+    const list = chains || [];
+    const shown = list.slice(0, 3).map((c) => '<span class="chain">' + esc(c) + '</span>');
+    if (list.length > 3) shown.push('<span class="chain more">+' + (list.length - 3) + '</span>');
+    return shown.join('');
+  }
+
+  function render() {
+    $('count').innerHTML = 'Showing <b>' + nf.format(view.length) + '</b> of ' + nf.format(rows.length) + ' rows';
+    $('empty').hidden = view.length > 0;
+    const html = view.map((r) => {
+      const chg = r.change_7d === null ? '<span class="na">—</span>'
+        : '<span class="' + (r.change_7d >= 0 ? 'up' : 'down') + '">' + pct(r.change_7d) + '</span>';
+      return '<tr data-slug="' + esc(r.slug) + '"' + (state.sel === r.slug ? ' class="sel"' : '') + '>' +
+        '<td class="num rank' + (r.rank <= 3 ? ' top' : '') + '">' + r.rank + '</td>' +
+        '<td><div class="name">' + esc(r.name) + '<span class="slug">' + esc(r.slug) + '</span></div>' +
+        '<div class="subline">' + esc(r.farm_steps[0] || '') + '</div></td>' +
+        '<td class="cat">' + esc(r.category) + '</td>' +
+        '<td><div class="chains">' + chainPills(r.chains) + '</div></td>' +
+        '<td class="num">' + money(r.tvl_usd) + '</td>' +
+        '<td class="num val">' + money(r.implied_value_usd) + '</td>' +
+        '<td class="num mult">' + mult(ivRatio(r)) + '</td>' +
+        '<td class="num">' + chg + '</td>' +
+        '</tr>';
+    }).join('');
+    $('rows').innerHTML = html;
+  }
+
+  $('rows').addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-slug]');
+    if (tr) open(tr.getAttribute('data-slug'));
   });
-  onlyWl.addEventListener('change', function () { state.wlOnly = onlyWl.checked; draw(); });
 
-  // ---------- filtering and sorting ----------
-
-  function visible() {
-    var needle = state.q.trim().toLowerCase();
-    return D.rows.filter(function (r) {
-      if (state.wlOnly && !r.watchlist) return false;
-      if (state.cat !== 'all' && (r.category || 'Uncategorised') !== state.cat) return false;
-      if (state.chain !== 'all' && (r.chains || []).indexOf(state.chain) < 0) return false;
-      if (r.tvl_usd < state.minTvl) return false;
-      if (!needle) return true;
-      return (r.name + ' ' + r.slug + ' ' + (r.category || '') + ' ' + (r.chains || []).join(' ')).toLowerCase().indexOf(needle) >= 0;
-    });
-  }
-
-  function sortValue(r) {
-    if (state.sort === 'tvl') return r.tvl_usd;
-    if (state.sort === 'change') return r.change_7d === null ? -999 : r.change_7d;
-    if (state.sort === 'multiple') return r.multiple;
-    return r.implied_value_usd;
-  }
-
-  function ordered(list) {
-    return list.slice().sort(function (a, b) {
-      var d = sortValue(b) - sortValue(a);
-      return d !== 0 ? d : a.rank - b.rank;
-    });
-  }
-
-  var SORT_LABEL = { value: 'implied value', tvl: 'TVL', change: 'seven-day change', multiple: 'IV / TVL multiple' };
-
-  // ---------- the board ----------
-
-  function draw() {
-    var list = ordered(visible());
-    view = list;
-    tbody.textContent = '';
-    var frag = document.createDocumentFragment();
-    list.forEach(function (r, i) {
-      frag.appendChild(rowNode(r, i === 0 && !state.sel));
-    });
-    tbody.appendChild(frag);
-    document.getElementById('empty').hidden = list.length > 0;
-
-    var extra = state.wlOnly ? ' \u00b7 watchlist only' : '';
-    tally.textContent = '';
-    add(tally, h('b', null, list.length + ' of ' + D.board_size));
-    tally.appendChild(document.createTextNode(
-      ' protocols shown' + extra + ' \u00b7 sorted by ' + SORT_LABEL[state.sort] + ' \u00b7 ' +
-      D.watchlist_size + ' watchlist slugs covered \u00b7 ' + D.protocols + ' protocols scanned'
-    ));
-    if (state.sel) markSelected();
-  }
-
-  function rowNode(r, isFirst) {
-    var tr = h('tr');
-    tr.dataset.slug = r.slug;
-    tr.tabIndex = 0;
-    if (state.sel === r.slug) tr.className = 'sel';
-
-    add(tr, h('td', 'r', r.rank));
-
-    var nameCell = h('td');
-    var proto = add(nameCell, h('div', 'proto'));
-    add(proto, h('span', 'nm', r.name));
-    if (r.watchlist) add(proto, h('span', 'tag wl', 'watchlist'));
-    add(nameCell, h('div', 'subline', r.farm_steps[0] || ''));
-    add(tr, nameCell);
-
-    var catCell = h('td');
-    add(catCell, h('span', 'cat', r.category || 'Uncategorised'));
-    add(tr, catCell);
-
-    var chainCell = h('td');
-    var pills = add(chainCell, h('div', 'pills'));
-    var chains = r.chains || [];
-    chains.slice(0, 3).forEach(function (c) { add(pills, h('span', 'pill', c)); });
-    if (chains.length > 3) add(pills, h('span', 'pill more', '+' + (chains.length - 3)));
-    add(tr, chainCell);
-
-    add(tr, h('td', 'n', usd(r.tvl_usd)));
-    add(tr, h('td', 'n v', usd(r.implied_value_usd)));
-    add(tr, h('td', 'n mult', mult(r.multiple)));
-    var chg = h('td', 'n ' + (r.change_7d === null ? 'flat' : r.change_7d >= 0 ? 'up' : 'down'), pct(r.change_7d));
-    add(tr, chg);
-
-    tr.addEventListener('click', function () { open(r.slug); });
-    return tr;
-  }
-
-  function markSelected() {
-    [].forEach.call(tbody.children, function (tr) {
-      tr.className = tr.dataset.slug === state.sel ? 'sel' : '';
-    });
-  }
-
-  // ---------- detail drawer ----------
-
-  var drawer = document.getElementById('drawer');
-  var scrim = document.getElementById('scrim');
-
-  function close() {
-    drawer.hidden = true;
-    scrim.hidden = true;
-    drawer.textContent = '';
-    state.sel = null;
-    markSelected();
-    if (tbody.firstChild) tbody.firstChild.focus();
+  // ---------- drawer ----------
+  function peerTable(row) {
+    const same = peers
+      .filter((p) => p.category === row.category)
+      .sort((a, b) => b.tvl_usd - a.tvl_usd)
+      .slice(0, 5);
+    const note = row.multiple_scope === 'category'
+      ? '<p class="dmeta">This category has ' + row.peer_samples + ' tokenized protocols, so its own median sets the multiple.</p>'
+      : '<p class="dmeta">This category has too few tokenized protocols for its own median, so the global median over ' +
+        row.peer_samples + ' tokenized protocols sets the multiple.</p>';
+    if (same.length === 0) {
+      return note + '<p class="dmeta">No tokenized protocol in this category to compare against.</p>';
+    }
+    const body = same.map((p) =>
+      '<tr><td>' + esc(p.name) + '</td>' +
+      '<td class="num">' + money(p.tvl_usd) + '</td>' +
+      '<td class="num">' + money(p.mcap_usd) + '</td>' +
+      '<td class="num">' + mult(p.multiple) + '</td></tr>').join('');
+    return note + '<table class="peers"><thead><tr><th>Tokenized peer</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">mcap / TVL</th></tr></thead><tbody>' +
+      body + '</tbody></table>';
   }
 
   function open(slug) {
-    var r = D.rows.filter(function (x) { return x.slug === slug; })[0];
+    const r = rows.find((x) => x.slug === slug);
     if (!r) return;
     state.sel = slug;
-    markSelected();
-    drawer.textContent = '';
-    drawer.hidden = false;
-    scrim.hidden = false;
+    for (const tr of $('rows').querySelectorAll('tr.sel')) tr.classList.remove('sel');
+    const tr = $('rows').querySelector('tr[data-slug="' + slug.replace(/"/g, '\\"') + '"]');
+    if (tr) tr.classList.add('sel');
 
-    var head = add(drawer, h('div', 'eyebrow'));
-    add(head, h('span', null, 'Rank ' + r.rank + ' of ' + D.board_size + (r.watchlist ? ' \u00b7 on the watchlist' : ' \u00b7 radar pick')));
-    var x = h('button', 'close', '\u00d7');
-    x.type = 'button';
-    x.setAttribute('aria-label', 'Close');
-    x.addEventListener('click', close);
-    add(head, x);
-
-    add(drawer, h('h2', null, r.name));
-    add(drawer, h('p', 'meta',
-      (r.category || 'Uncategorised') + ' \u00b7 ' + ((r.chains || []).join(', ') || 'chain unnamed') + ' \u00b7 listed ' + ageText(r.listed_at)));
-
-    var hero = add(drawer, h('div', 'hero'));
-    var left = add(hero, h('div'));
-    add(left, h('div', 'lbl', 'Implied launch value'));
-    add(left, h('div', 'big', usd(r.implied_value_usd)));
-    var right = add(hero, h('div', 'vs'));
-    add(right, h('b', null, mult(r.multiple)));
-    right.appendChild(document.createTextNode('on TVL'));
-
-    var grid = add(drawer, h('div', 'dgrid'));
-    var colA = add(grid, h('div', 'dcol'));
-    var colB = add(grid, h('div', 'dcol'));
-
-    var median = medianFor(r.category);
-    var kv = add(colA, h('dl', 'kv'));
-    kvRow(kv, 'TVL today', usd(r.tvl_usd));
-    kvRow(kv, 'Category median', mult(median.ratio) + (median.source === 'category' ? '' : ' (global)'));
-    kvRow(kv, 'Seven-day change', pct(r.change_7d));
-    kvRow(kv, 'Age with no token', ageText(r.listed_at));
-
-    add(colA, h('h3', null, 'How the number is made'));
-    var calc = add(colA, h('div', 'calc'));
-    var ratioLabel = median.source === 'category'
-      ? ' (' + (r.category || 'Uncategorised') + ' median)'
-      : ' (global median: too few ' + (r.category || 'uncategorised') + ' peers)';
-    calcLine(calc, [
-      ['text', usd(r.tvl_usd) + ' TVL '],
-      ['op', '\u00d7 '],
-      ['fac', trim(r.tvl_usd > 0 ? r.base_usd / r.tvl_usd : 0, 2)],
-      ['op', ratioLabel + ' = ' + usd(r.base_usd) + ' base'],
-    ]);
-    calcLine(calc, [
-      ['op', '\u00d7 '], ['fac', trim(r.factors.chains, 2)], ['op', ' chains (1.00 / 1.05 / 1.10)'],
-    ]);
-    calcLine(calc, [
-      ['op', '\u00d7 '], ['fac', trim(r.factors.trend, 3)], ['op', ' trend (1 + clamp(7d, -15, +15) / 100 \u00d7 0.6)'],
-    ]);
-    calcLine(calc, [
-      ['op', '\u00d7 '], ['fac', trim(r.factors.age, 2)], ['op', ' age (under 180d 1.10, over 1500d 0.95) '],
-      ['op', '= '], ['fac', usd(r.implied_value_usd)],
-    ]);
-    add(colA, h('p', 'meta', r.rationale));
-
-    add(colA, h('h3', null, 'Tokenized peers in ' + (r.category || 'this category')));
-    var peers = (D.peer_rows[r.category || 'Uncategorised'] || []);
-    if (peers.length === 0) {
-      add(colA, h('p', 'meta', 'Too few tokenized peers to price this category; the global median is used instead.'));
-    } else {
-      var table = add(colA, h('table', 'peers'));
-      var hr = add(add(table, h('thead')), h('tr'));
-      ['Protocol', 'Market cap', 'TVL', 'MC / TVL'].forEach(function (label, i) {
-        add(hr, h('th', i === 0 ? null : 'n', label));
-      });
-      var body = add(table, h('tbody'));
-      peers.forEach(function (p) {
-        var tr = add(body, h('tr'));
-        add(tr, h('td', null, p.name));
-        add(tr, h('td', 'n', usd(p.mcap_usd)));
-        add(tr, h('td', 'n', usd(p.tvl_usd)));
-        add(tr, h('td', 'n m', mult(p.multiple)));
-      });
-    }
-
-    add(colB, h('h3', null, 'Farm plan \u00b7 ' + r.farm_steps.length + ' steps'));
-    var ol = add(colB, h('ol', 'plan'));
-    r.farm_steps.forEach(function (step) { add(ol, h('li', null, step)); });
-
-    add(colB, h('p', 'risk', NOTE));
+    const ageText = r.age_days === null ? 'age not recorded' : nf.format(r.age_days) + ' days tracking, no token';
+    $('detail').innerHTML =
+      '<div class="dhead"><h2>' + esc(r.name) + '</h2>' +
+      '<div class="dmeta">' + esc(r.category) + ' · ' + (r.chains || []).length + ' chain' + ((r.chains || []).length === 1 ? '' : 's') +
+      ' · ' + esc(r.slug) + (r.watchlist ? ' · <span class="pill">watchlist</span>' : '') + '</div></div>' +
+      '<div class="big">' + money(r.implied_value_usd) + '</div>' +
+      '<div class="bigcap">implied value — what a token would be worth if this record stayed as it is — rank ' + r.rank + ' of ' + rows.length + '</div>' +
+      '<div class="kv">' +
+      '<div><span class="k">TVL</span><b>' + money(r.tvl_usd) + '</b></div>' +
+      '<div><span class="k">peer multiple</span><b class="mult">' + mult(r.multiple) + '</b></div>' +
+      '<div><span class="k">7d change</span><b class="' + (r.change_7d === null ? 'na' : r.change_7d >= 0 ? 'up' : 'down') + '">' + pct(r.change_7d) + '</b></div>' +
+      '<div><span class="k">IV / TVL</span><b>' + mult(ivRatio(r)) + '</b></div>' +
+      '</div>' +
+      '<div class="dmeta" style="margin-top:10px">' + esc(ageText) + (r.listed_at ? ' · listed ' + esc(r.listed_at) : '') + '</div>' +
+      '<h3>The arithmetic</h3>' +
+      '<div class="math">' +
+      'base <b>' + money(r.base_usd) + '</b> <span class="op">=</span> TVL ' + money(r.tvl_usd) + ' <span class="op">×</span> ' + mult(r.multiple) + ' ' +
+      (r.multiple_scope === 'category'
+        ? esc(r.category) + ' median over ' + r.peer_samples + ' tokenized peers'
+        : 'global median over ' + r.peer_samples + ' tokenized protocols') + '<br>' +
+      money(r.base_usd) + ' <span class="op">×</span> chains <b>' + r.factors.chains.toFixed(2) + '</b>' +
+      ' <span class="op">×</span> trend <b>' + r.factors.trend.toFixed(3) + '</b>' +
+      ' <span class="op">×</span> age <b>' + r.factors.age.toFixed(2) + '</b>' +
+      ' <span class="op">=</span> <span class="res">' + money(r.implied_value_usd) + '</span>' +
+      '</div>' +
+      '<h3>Peers that already trade</h3>' + peerTable(r) +
+      '<h3>The farm plan</h3><ol class="plan">' +
+      r.farm_steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' +
+      '<p class="risk">A token may never be issued. The multiple is this entry\'s claim, taken from the category\'s own market caps, not make.fun\'s forecast.</p>';
+    $('drawer').hidden = false;
   }
 
-  function kvRow(dl, label, value) {
-    var wrap = add(dl, h('div'));
-    add(wrap, h('dt', null, label));
-    add(wrap, h('dd', null, value));
+  function close() {
+    $('drawer').hidden = true;
+    state.sel = null;
+    for (const tr of $('rows').querySelectorAll('tr.sel')) tr.classList.remove('sel');
   }
 
-  function calcLine(parent, parts) {
-    var line = add(parent, h('div'));
-    parts.forEach(function (p) { add(line, h('span', p[0] === 'op' ? 'op' : p[0] === 'fac' ? 'fac' : null, p[1])); });
-    return line;
-  }
+  $('close').addEventListener('click', close);
+  $('drawer').addEventListener('click', (e) => {
+    if (e.target === $('drawer')) close();
+  });
 
-  function medianFor(category) {
-    var hit = (D.peers.categories || []).filter(function (c) { return c.category === category; })[0];
-    if (hit) return { ratio: hit.median, source: 'category' };
-    return { ratio: D.peers.global_median, source: 'global' };
-  }
+  // ---------- controls ----------
+  $('q').addEventListener('input', (e) => { state.q = e.target.value; apply(); });
+  $('cat').addEventListener('change', (e) => { state.cat = e.target.value; apply(); });
+  $('chain').addEventListener('change', (e) => { state.chain = e.target.value; apply(); });
+  $('sort').addEventListener('change', (e) => { state.sort = e.target.value; apply(); });
+  $('mintvl').addEventListener('input', (e) => {
+    state.minTvl = Number(e.target.value);
+    $('minlabel').textContent = state.minTvl === 0 ? 'any' : money(state.minTvl * 1e6);
+    apply();
+  });
+  $('wonly').addEventListener('change', (e) => { state.wonly = e.target.checked; apply(); });
 
-  scrim.addEventListener('click', close);
-
-  // ---------- keyboard ----------
-
-  function move(delta) {
-    if (view.length === 0) return;
-    var at = -1;
-    for (var i = 0; i < view.length; i++) if (view[i].slug === state.sel) at = i;
-    var next = at < 0 ? (delta > 0 ? 0 : view.length - 1) : Math.min(view.length - 1, Math.max(0, at + delta));
-    state.sel = view[next].slug;
-    markSelected();
-    var tr = tbody.querySelector('tr[data-slug="' + state.sel + '"]');
-    if (tr) {
-      tr.focus();
-      tr.scrollIntoView({ block: 'nearest' });
-    }
-  }
-
-  document.addEventListener('keydown', function (e) {
-    var tag = (e.target.tagName || '').toLowerCase();
-    var typing = tag === 'input' || tag === 'select' || tag === 'textarea';
-    if (e.key === '/') {
-      if (!typing) {
-        e.preventDefault();
-        q.focus();
-        q.select();
+  document.addEventListener('keydown', (e) => {
+    const inField = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+    if (e.key === 'Escape') { close(); if (inField) document.activeElement.blur(); return; }
+    if (e.key === '/' && !inField) { e.preventDefault(); $('q').focus(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (view.length === 0) return;
+      e.preventDefault();
+      const at = state.sel ? view.findIndex((r) => r.slug === state.sel) : -1;
+      const next = e.key === 'ArrowDown' ? Math.min(view.length - 1, at + 1) : Math.max(0, at < 0 ? 0 : at - 1);
+      const row = view[next];
+      if (row) {
+        open(row.slug);
+        const tr = $('rows').querySelector('tr.sel');
+        if (tr) tr.scrollIntoView({ block: 'nearest' });
       }
       return;
     }
-    if (e.key === 'Escape') {
-      if (!drawer.hidden) close();
-      else if (typing) e.target.blur();
-      return;
+    if (e.key === 'Enter' && !inField && view.length > 0) {
+      open(state.sel || view[0].slug);
     }
-    if (typing) return;
-    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-    else if (e.key === 'Enter' && state.sel && drawer.hidden) open(state.sel);
   });
 
-  // ---------- method ----------
+  // ---------- method panel ----------
+  $('m-global-n').textContent = nf.format(medians.global_samples);
+  $('m-min').textContent = medians.min_samples;
+  $('m-watch').textContent = nf.format(watched);
+  $('m-rows').textContent = nf.format(rows.length);
+  $('m-left').textContent = nf.format(DATA.left_off);
+  $('m-source').textContent = String(DATA.source || '');
+  const medBody = medians.categories.map((c) =>
+    '<tr><td>' + esc(c.category) + '</td><td class="num">' + c.samples + '</td><td class="num">' + mult(c.median) + '</td></tr>').join('') +
+    '<tr><td>All tokenized (fallback)</td><td class="num">' + medians.global_samples + '</td><td class="num">' + mult(medians.global) + '</td></tr>';
+  $('medians').querySelector('tbody').innerHTML = medBody;
 
-  var dialog = document.getElementById('method');
-  document.getElementById('methodBtn').addEventListener('click', function () {
-    buildMethod();
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.setAttribute('open', '');
-  });
-  document.getElementById('methodClose').addEventListener('click', function () { dialog.close(); });
-
-  function para(text) { return h('p', null, text); }
-
-  function buildMethod() {
-    var body = document.getElementById('methodBody');
-    if (body.dataset.built) return;
-    body.dataset.built = '1';
-
-    add(body, para('Peer multiples. Every protocol whose DefiLlama record carries both a market cap and a TVL sets one ratio, market cap \u00f7 TVL. The board takes the median ratio of each category with at least 5 such protocols, and the median over all ' + D.peers.samples + ' of them as the fallback. A protocol records no token when its record carries no market cap, no CoinGecko id and no symbol; only those are ranked.'));
-
-    var table = add(body, h('table', 'medians'));
-    var hr = add(add(table, h('thead')), h('tr'));
-    ['Ratio used', 'Tokenized samples', 'Median MC / TVL'].forEach(function (label, i) {
-      add(hr, h('th', i === 0 ? null : 'n', label));
-    });
-    var tb = add(table, h('tbody'));
-    var globalRow = add(tb, h('tr', 'gl'));
-    add(globalRow, h('td', null, 'All tokenized protocols (fallback)'));
-    add(globalRow, h('td', 'n', String(D.peers.samples)));
-    add(globalRow, h('td', 'n', mult(D.peers.global_median)));
-    (D.peers.categories || []).forEach(function (c) {
-      var tr = add(tb, h('tr'));
-      add(tr, h('td', null, c.category));
-      add(tr, h('td', 'n', String(c.samples)));
-      add(tr, h('td', 'n', mult(c.median)));
-    });
-
-    add(body, para('The value. base = TVL \u00d7 the category median (or the global median). Three factors move it, each in 0.85\u20131.20: chains, 1.00 for one chain, 1.05 for two or three, 1.10 for four or more; trend, 1 + clamp(change_7d, -15, +15) / 100 \u00d7 0.6, neutral when the change is unreported; and age since DefiLlama began tracking the protocol, 1.10 under 180 days, 0.95 over 1500, neutral otherwise. implied = base \u00d7 chains \u00d7 trend \u00d7 age, clamped above zero and below $100T, rounded to whole dollars. Every row shows that arithmetic in its detail view.'));
-
-    add(body, para('The roster. All ' + D.watchlist_size + ' watchlist slugs are rows, because the watchlist is the floor. The other ' + (D.board_size - wlTotal) + ' rows are the pre-token protocols outside the watchlist with the highest modelled value, capped at 160, after the same exclusions the watchlist rule applies: bridges, exchanges, liquid staking and restaking receipts, and names that are a wrapped or staked product are never ranked as a launch. The board holds ' + D.board_size + ' rows over ' + D.protocols + ' protocols scanned.'));
-
-    add(body, para('The snapshot. ' + D.source + '. Fetched once by the house, sealed, and read byte for byte by this entry and by the grader: ' + D.protocols + ' protocols at or above $5M of TVL, the watchlist floor at ' + usd(D.floor_usd) + '. No figure on the board comes from anywhere else, and nothing is hardcoded per protocol.'));
-
-    add(body, para('The caveat. Implied value is this entry\u2019s own claim, computed from today\u2019s peer multiples; it is not a forecast, and a token may never be issued. A farm plan names what to do, what it costs and how long it takes, and how to exit \u2014 it is research, not advice.'));
+  // ---------- sticky offsets ----------
+  // The bar and the table head are sticky under the header, so their offsets are the heights the
+  // header and the bar actually take: a wrapped bar on a narrow window must not hide the first rows.
+  function stickyOffsets() {
+    const root = document.documentElement;
+    root.style.setProperty('--hdr', document.querySelector('.top').offsetHeight + 'px');
+    root.style.setProperty('--bar', document.querySelector('.bar').offsetHeight + 'px');
   }
+  stickyOffsets();
+  window.addEventListener('resize', stickyOffsets);
 
-  // ---------- first paint ----------
-
-  draw();
+  apply();
 })();
