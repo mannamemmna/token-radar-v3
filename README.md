@@ -50,11 +50,11 @@ largest tokenized peers and the numbered farm plan, and a Method panel at the bo
 node main.ts
 ```
 
-The build reads `input/snapshot.json`, writes `board.json`, `data.js` and `dossier.json` to `/output`
-(set `MAKEFUN_OUTPUT_DIR=out` to keep them in the repository instead), and copies `dashboard/` and
-`screenshots/` alongside them. Point the build elsewhere with `--input <snapshot.json>` and
-`--output <dir>`, or set `MAKEFUN_OUTPUT_DIR` in place of `/output`.
-`node main.ts --input input/snapshot.json --output out` is the reproduction command used for the
+The build reads the sealed snapshot at `/input/snapshot.json`, writes `board.json`, `data.js` and
+`dossier.json` to `/output` (set `MAKEFUN_OUTPUT_DIR=out` to keep them in the repository instead),
+and copies `dashboard/` and `screenshots/` alongside them. The snapshot is competition data, mounted
+by the grader and never committed here; point a local run at it with `--input <snapshot.json>`.
+`node main.ts --input ../input/snapshot.json --output out` is the reproduction command used for the
 entry in this repository.
 
 | file | what it is |

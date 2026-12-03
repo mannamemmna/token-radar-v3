@@ -1,0 +1,4 @@
+# The sealed snapshot is mounted at /input by the grader, never committed:
+# it is the competition's data, not this entry's code.
+input/
+node_modules/
